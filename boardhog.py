@@ -77,9 +77,9 @@ TYPE_NAMES = {"248": "spinn48", "201": "spinn1"}
 
 # Boards cabled into one machine, in IP order. The network config does not mark them, so they are listed here.
 CABLED_GROUPS = (("192.168.1.21", "192.168.1.22", "192.168.1.23"),)
-# Top, middle and bottom of the bracket drawn over a cabled group held by one process, indexed by plain.
+# Top, middle and bottom of the bracket drawn over adjacent cabled members held by one process, indexed by plain.
 BRACKETS = {False: ("┌", "├", "└"), True: ("/", "|", "\\")}
-# The bracket on a waiter line between a group's top and bottom rows, indexed by plain.
+# The bracket on a waiter line between a bracket's top and bottom rows, indexed by plain.
 BRACKET_LINE = {False: "│", True: "|"}
 
 # The one STM controller request boardhog sends: firmware status (0x64) to board_dest 0, the frame's own controller.
@@ -729,23 +729,32 @@ def waiter_line(
 
 
 def group_marks(visible: list[Row], plain: bool, groups: tuple[tuple[str, ...], ...] = CABLED_GROUPS) -> list[str]:
-    """Separator between label and state per row: a bracket over a group one PID holds, else a space."""
+    """Separator between label and state per row: a bracket over each run of two or more adjacent members of a
+    cabled group that one PID holds, else a space."""
     marks = [" "] * len(visible)
     position = {row.board.ip: index for index, row in enumerate(visible)}
     top, middle, bottom = BRACKETS[plain]
     for group in groups:
-        indices = [position[ip] for ip in group if ip in position]
-        # Every member present and adjacent, so the bracket never spans a row outside the group.
-        if len(indices) != len(group) or indices != list(range(indices[0], indices[0] + len(group))):
-            continue
-        # Compare PIDs only: a holder whose process has gone reads as user "hidden" and still counts.
-        pids = {visible[index].holder.pid if visible[index].holder else None for index in indices}
-        if len(pids) != 1 or None in pids:
-            continue
-        marks[indices[0]] = top
-        for index in indices[1:-1]:
-            marks[index] = middle
-        marks[indices[-1]] = bottom
+        runs: list[list[int]] = []
+        run_pid = None
+        for ip in group:
+            index = position.get(ip)
+            # Compare PIDs only: a holder whose process has gone reads as user "hidden" and still counts.
+            pid = visible[index].holder.pid if index is not None and visible[index].holder else None
+            # A run goes on while the next member sits on the next visible row, so the bracket never spans a row
+            # outside the group, and the same PID holds it; a free or missing member (None) matches nothing.
+            if runs and pid is not None and pid == run_pid and index == runs[-1][-1] + 1:
+                runs[-1].append(index)
+            else:
+                runs.append([index] if pid is not None else [])
+                run_pid = pid
+        for run in runs:
+            if len(run) < 2:
+                continue
+            marks[run[0]] = top
+            for index in run[1:-1]:
+                marks[index] = middle
+            marks[run[-1]] = bottom
     return marks
 
 

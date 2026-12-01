@@ -206,25 +206,70 @@ def test_bracket_counts_a_gone_holder_by_pid():
     assert _marks(bh.compact_lines(data, False, False, True, GROUP), False) == ["/", "|", "\\"]
 
 
-def test_no_bracket_unless_one_pid_holds_every_adjacent_member():
+def test_bracket_over_each_adjacent_run_one_pid_holds():
     cases = {
-        "split pids": [_frame_row(21, _pid("999")), _frame_row(22, _pid("999")), _frame_row(23, _pid("1000"))],
+        "two of three": ([_frame_row(21, _pid("999")), _frame_row(22, _pid("999"))], [1, 1]),
+        "free member": ([_frame_row(21, _pid("999")), _frame_row(22, _pid("999")), _frame_row(23)], [1, 1, 0]),
+        "missing member": (
+            [_frame_row(21, _pid("999")), _frame_row(22, _pid("999")), _frame_row(23, exists=False)],
+            [1, 1, 0],
+        ),
+        "split pids, first pair": (
+            [_frame_row(21, _pid("999")), _frame_row(22, _pid("999")), _frame_row(23, _pid("1000"))],
+            [1, 1, 0],
+        ),
+        "split pids, last pair": (
+            [_frame_row(21, _pid("999")), _frame_row(22, _pid("1000")), _frame_row(23, _pid("1000"))],
+            [0, 1, 1],
+        ),
+        "interleaved": (
+            [
+                _frame_row(21, _pid("999")),
+                _frame_row(24, _pid("999")),
+                _frame_row(22, _pid("999")),
+                _frame_row(23, _pid("999")),
+            ],
+            [0, 0, 1, 1],
+        ),
+    }
+    for name, (data, pair) in cases.items():
+        for plain in (False, True):
+            top, _, bottom = BRACKET_CHARS[plain]
+            for full_ip in (False, True):
+                lines = bh.compact_lines(data, full_ip, True, plain, GROUP)
+                expected = []
+                for index, in_pair in enumerate(pair):
+                    first = in_pair and (index == 0 or not pair[index - 1])
+                    expected.append(top if first else bottom if in_pair else " ")
+                assert _marks(lines, full_ip) == expected, (name, lines)
+
+
+def test_no_bracket_without_two_adjacent_members_of_one_pid():
+    cases = {
         "all free": [_frame_row(21), _frame_row(22), _frame_row(23)],
-        "two of three": [_frame_row(21, _pid("999")), _frame_row(22, _pid("999"))],
-        "free member": [_frame_row(21, _pid("999")), _frame_row(22, _pid("999")), _frame_row(23)],
-        "missing member": [_frame_row(21, _pid("999")), _frame_row(22, _pid("999")), _frame_row(23, exists=False)],
-        "interleaved": [
+        "ends one pid, middle another": [
             _frame_row(21, _pid("999")),
-            _frame_row(24, _pid("999")),
-            _frame_row(22, _pid("999")),
+            _frame_row(22, _pid("1000")),
             _frame_row(23, _pid("999")),
         ],
+        "ends one pid, middle free": [_frame_row(21, _pid("999")), _frame_row(22), _frame_row(23, _pid("999"))],
+        "single member": [_frame_row(21, _pid("999"))],
     }
     for name, data in cases.items():
         for plain in (False, True):
             for full_ip in (False, True):
                 lines = bh.compact_lines(data, full_ip, True, plain, GROUP)
                 assert lines == [bh.compact(row, full_ip, True, plain) for row in data], (name, lines)
+
+
+def test_waiter_under_the_top_of_a_pair_carries_the_bracket():
+    waiter = bh.Holder(pid="1301", user="bob", command="flock", age_seconds=156)
+    first = _frame_row(21, _pid("999"))
+    data = [bh.Row(first.board, first.lock_path, first.holder, True, waiters=(waiter,)), _frame_row(22, _pid("999"))]
+    for plain in (False, True):
+        lines = bh.compact_lines(data, False, True, plain, GROUP, waiters=1)
+        assert len(lines) == 3, lines
+        assert _marks(lines, False) == [BRACKET_CHARS[plain][0], bh.BRACKET_LINE[plain], BRACKET_CHARS[plain][2]]
 
 
 def test_top_level_scalars_belong_to_no_machine():
