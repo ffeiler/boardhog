@@ -244,22 +244,59 @@ def test_bracket_over_each_adjacent_run_one_pid_holds():
                 assert _marks(lines, full_ip) == expected, (name, lines)
 
 
-def test_no_bracket_without_two_adjacent_members_of_one_pid():
+def test_bracket_spans_members_between_two_held_by_one_pid():
     cases = {
-        "all free": [_frame_row(21), _frame_row(22), _frame_row(23)],
-        "ends one pid, middle another": [
+        "middle held by another pid": [
             _frame_row(21, _pid("999")),
             _frame_row(22, _pid("1000")),
             _frame_row(23, _pid("999")),
         ],
-        "ends one pid, middle free": [_frame_row(21, _pid("999")), _frame_row(22), _frame_row(23, _pid("999"))],
+        "middle free": [_frame_row(21, _pid("999")), _frame_row(22), _frame_row(23, _pid("999"))],
+    }
+    for name, data in cases.items():
+        for plain in (False, True):
+            top, _, bottom = BRACKET_CHARS[plain]
+            for full_ip in (False, True):
+                lines = bh.compact_lines(data, full_ip, True, plain, GROUP)
+                assert _marks(lines, full_ip) == [top, bh.PASS[plain], bottom], (name, lines)
+
+
+def test_bracket_over_members_around_a_hidden_member_sits_on_adjacent_rows():
+    data = [_frame_row(21, _pid("999")), _frame_row(23, _pid("999"))]
+    for plain in (False, True):
+        top, _, bottom = BRACKET_CHARS[plain]
+        for full_ip in (False, True):
+            assert _marks(bh.compact_lines(data, full_ip, True, plain, GROUP), full_ip) == [top, bottom]
+
+
+def test_no_bracket_without_two_members_of_one_pid():
+    cases = {
+        "all free": [_frame_row(21), _frame_row(22), _frame_row(23)],
         "single member": [_frame_row(21, _pid("999"))],
+        "three pids": [_frame_row(21, _pid("999")), _frame_row(22, _pid("1000")), _frame_row(23, _pid("1001"))],
     }
     for name, data in cases.items():
         for plain in (False, True):
             for full_ip in (False, True):
                 lines = bh.compact_lines(data, full_ip, True, plain, GROUP)
                 assert lines == [bh.compact(row, full_ip, True, plain) for row in data], (name, lines)
+
+
+def test_overlapping_spans_of_two_pids_draw_nothing():
+    group = (("192.0.2.21", "192.0.2.22", "192.0.2.23", "192.0.2.24"),)
+    data = [_frame_row(n, _pid(pid)) for n, pid in ((21, "999"), (22, "1000"), (23, "999"), (24, "1000"))]
+    for plain in (False, True):
+        lines = bh.compact_lines(data, False, True, plain, group)
+        assert lines == [bh.compact(row, False, True, plain) for row in data], lines
+    # Spans that do not overlap both draw.
+    data = [_frame_row(n, _pid(pid)) for n, pid in ((21, "999"), (22, "999"), (23, "1000"), (24, "1000"))]
+    top, _, bottom = BRACKET_CHARS[False]
+    assert _marks(bh.compact_lines(data, False, True, False, group), False) == [top, bottom, top, bottom]
+
+
+def test_a_foreign_row_inside_the_span_splits_it():
+    data = [_frame_row(21, _pid("999")), _frame_row(24, _pid("999")), _frame_row(23, _pid("999"))]
+    assert _marks(bh.compact_lines(data, False, True, False, GROUP), False) == [" ", " ", " "]
 
 
 def test_waiter_under_the_top_of_a_pair_carries_the_bracket():
@@ -270,6 +307,24 @@ def test_waiter_under_the_top_of_a_pair_carries_the_bracket():
         lines = bh.compact_lines(data, False, True, plain, GROUP, waiters=1)
         assert len(lines) == 3, lines
         assert _marks(lines, False) == [BRACKET_CHARS[plain][0], bh.BRACKET_LINE[plain], BRACKET_CHARS[plain][2]]
+
+
+def test_waiter_under_a_pass_row_carries_the_bracket():
+    waiter = bh.Holder(pid="1301", user="bob", command="flock", age_seconds=156)
+    middle = _frame_row(22, _pid("1000"))
+    data = [
+        _frame_row(21, _pid("999")),
+        bh.Row(middle.board, middle.lock_path, middle.holder, True, waiters=(waiter,)),
+        _frame_row(23, _pid("999")),
+    ]
+    for plain in (False, True):
+        lines = bh.compact_lines(data, False, True, plain, GROUP, waiters=1)
+        assert _marks(lines, False) == [
+            BRACKET_CHARS[plain][0],
+            bh.PASS[plain],
+            bh.BRACKET_LINE[plain],
+            BRACKET_CHARS[plain][2],
+        ]
 
 
 def test_top_level_scalars_belong_to_no_machine():

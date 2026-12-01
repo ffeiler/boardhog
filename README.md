@@ -159,7 +159,7 @@ Board Status
 2.23  missing frame_1[2] (no BOARD_192_0_2_23.lock)
 ```
 
-Boards cabled into one machine (`CABLED_GROUPS` in `boardhog.py`) get a bracket over two or more adjacent members one process holds, drawn `/`, `|`, `\` under `--plain`:
+Boards cabled into one machine (`CABLED_GROUPS` in `boardhog.py`) get a bracket over two or more members one process holds, drawn `/`, `|`, `\` under `--plain`; a row the bracket passes over, held by someone else, free or missing, gets a plain `│` (`:` under `--plain`):
 
 ```text
 2.21 ┌● alice        24m 04s    run_tier.sh     (frame_1[0])

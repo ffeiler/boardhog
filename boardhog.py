@@ -77,10 +77,12 @@ TYPE_NAMES = {"248": "spinn48", "201": "spinn1"}
 
 # Boards cabled into one machine, in IP order. The network config does not mark them, so they are listed here.
 CABLED_GROUPS = (("192.168.1.21", "192.168.1.22", "192.168.1.23"),)
-# Top, middle and bottom of the bracket drawn over adjacent cabled members held by one process, indexed by plain.
+# Top, middle and bottom of the bracket drawn over cabled members held by one process, indexed by plain.
 BRACKETS = {False: ("┌", "├", "└"), True: ("/", "|", "\\")}
 # The bracket on a waiter line between a bracket's top and bottom rows, indexed by plain.
 BRACKET_LINE = {False: "│", True: "|"}
+# The bracket on a member row inside a bracket's span that the bracket's process does not hold, indexed by plain.
+PASS = {False: "│", True: ":"}
 
 # The one STM controller request boardhog sends: firmware status (0x64) to board_dest 0, the frame's own controller.
 # Each request overwrites the controller's single reply address, so it goes out only under the frame's STM lock.
@@ -729,32 +731,42 @@ def waiter_line(
 
 
 def group_marks(visible: list[Row], plain: bool, groups: tuple[tuple[str, ...], ...] = CABLED_GROUPS) -> list[str]:
-    """Separator between label and state per row: a bracket over each run of two or more adjacent members of a
-    cabled group that one PID holds, else a space."""
+    """Separator between label and state per row: a bracket over the span of two or more members of a cabled group
+    that one PID holds, else a space. The span runs from the PID's first to its last member row and covers only
+    rows of the group, so a row of another board splits it; a member row inside it that the PID does not hold gets
+    the pass mark. Spans of two PIDs that overlap draw nothing."""
     marks = [" "] * len(visible)
     position = {row.board.ip: index for index, row in enumerate(visible)}
     top, middle, bottom = BRACKETS[plain]
     for group in groups:
-        runs: list[list[int]] = []
-        run_pid = None
-        for ip in group:
-            index = position.get(ip)
-            # Compare PIDs only: a holder whose process has gone reads as user "hidden" and still counts.
-            pid = visible[index].holder.pid if index is not None and visible[index].holder else None
-            # A run goes on while the next member sits on the next visible row, so the bracket never spans a row
-            # outside the group, and the same PID holds it; a free or missing member (None) matches nothing.
-            if runs and pid is not None and pid == run_pid and index == runs[-1][-1] + 1:
-                runs[-1].append(index)
-            else:
-                runs.append([index] if pid is not None else [])
-                run_pid = pid
-        for run in runs:
-            if len(run) < 2:
+        members = {position[ip] for ip in group if ip in position}
+        # Compare PIDs only: a holder whose process has gone reads as user "hidden" and still counts.
+        held: dict[str, list[int]] = {}
+        for index in sorted(members):
+            holder = visible[index].holder
+            if holder:
+                held.setdefault(holder.pid, []).append(index)
+        spans: list[tuple[int, int, set[int]]] = []
+        for indices in held.values():
+            run = [indices[0]]
+            for index in indices[1:] + [-1]:
+                # A row of another board between two held members ends the span, so the bracket never covers it.
+                if index != -1 and all(between in members for between in range(run[-1] + 1, index)):
+                    run.append(index)
+                    continue
+                if len(run) >= 2:
+                    spans.append((run[0], run[-1], set(run)))
+                run = [index]
+        for first, last, run in spans:
+            if any(
+                first <= other_last and other_first <= last
+                for other_first, other_last, _ in spans
+                if (other_first, other_last) != (first, last)
+            ):
                 continue
-            marks[run[0]] = top
-            for index in run[1:-1]:
-                marks[index] = middle
-            marks[run[-1]] = bottom
+            marks[first], marks[last] = top, bottom
+            for index in range(first + 1, last):
+                marks[index] = middle if index in run else PASS[plain]
     return marks
 
 
@@ -775,8 +787,8 @@ def compact_lines(
         lines.append(compact(row, full_ip, show_pid, plain, mark, color))
         shown = row.waiters[: max(waiters, 0)]
         waiters -= len(shown)
-        # Under a bracket's top or middle row the bracket runs on through the waiter lines to the next board.
-        carry = BRACKET_LINE[plain] if mark in (top, middle) else " "
+        # Under a bracket's top, middle or pass row the bracket runs on through the waiter lines to the next board.
+        carry = BRACKET_LINE[plain] if mark in (top, middle, PASS[plain]) else " "
         lines += [waiter_line(waiter, full_ip, show_pid, plain, carry, color) for waiter in shown]
     return lines
 
